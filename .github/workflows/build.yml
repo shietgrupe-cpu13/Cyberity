@@ -93,6 +93,8 @@ jobs:
           "$tools/zipalign" -p -f 4 "$apk" "$RUNNER_TEMP/aligned.apk"
           "$tools/apksigner" sign --ks "$RUNNER_TEMP/cyberity.jks" --ks-key-alias "$KEY_ALIAS" --ks-pass env:STORE_PASSWORD --key-pass env:KEY_PASSWORD --out "$RUNNER_TEMP/Cyberity.apk" "$RUNNER_TEMP/aligned.apk"
           actual="$("$tools/apksigner" verify --print-certs "$RUNNER_TEMP/Cyberity.apk" | sed -n 's/^Signer #1 certificate SHA-256 digest: //p' | tr -d ':')"
+          echo "Actual signer SHA-256: $actual"
+          echo "Expected signer SHA-256: ${EXPECTED_CERT_SHA256,,}"
           test "${actual,,}" = "${EXPECTED_CERT_SHA256,,}"
       - name: Read verified APK version
         id: apk_version
