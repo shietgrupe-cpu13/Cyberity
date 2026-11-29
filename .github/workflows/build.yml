@@ -92,9 +92,10 @@ jobs:
           apk=source/app/build/outputs/apk/release/app-release-unsigned.apk
           "$tools/zipalign" -p -f 4 "$apk" "$RUNNER_TEMP/aligned.apk"
           "$tools/apksigner" sign --ks "$RUNNER_TEMP/cyberity.jks" --ks-key-alias "$KEY_ALIAS" --ks-pass env:STORE_PASSWORD --key-pass env:KEY_PASSWORD --out "$RUNNER_TEMP/Cyberity.apk" "$RUNNER_TEMP/aligned.apk"
-          actual="$("$tools/apksigner" verify --print-certs "$RUNNER_TEMP/Cyberity.apk" | sed -n 's/^Signer #1 certificate SHA-256 digest: //p' | tr -d ':')"
-          echo "Actual signer SHA-256: $actual"
-          echo "Expected signer SHA-256: ${EXPECTED_CERT_SHA256,,}"
+          cert_output="$("$tools/apksigner" verify --print-certs "$RUNNER_TEMP/Cyberity.apk" 2>&1)"
+          printf '%s\n' "$cert_output"
+          actual="$(printf '%s\n' "$cert_output" | sed -n 's/^Signer #1 certificate SHA-256 digest: //p' | tr -d ':')"
+          test -n "$actual" || { echo "Signer SHA-256 was not found in apksigner output"; exit 1; }
           test "${actual,,}" = "${EXPECTED_CERT_SHA256,,}"
       - name: Read verified APK version
         id: apk_version
