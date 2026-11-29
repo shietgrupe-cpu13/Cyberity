@@ -19,6 +19,8 @@ jobs:
   build:
     runs-on: ubuntu-latest
     timeout-minutes: 45
+    outputs:
+      version: ${{ steps.apk_version.outputs.version }}
     steps:
       - name: Check source access configuration
         env:
@@ -74,6 +76,15 @@ jobs:
           "$tools/apksigner" sign --ks "$RUNNER_TEMP/cyberity.jks" --ks-key-alias "$KEY_ALIAS" --ks-pass env:STORE_PASSWORD --key-pass env:KEY_PASSWORD --out "$RUNNER_TEMP/Cyberity.apk" "$RUNNER_TEMP/aligned.apk"
           actual="$("$tools/apksigner" verify --print-certs "$RUNNER_TEMP/Cyberity.apk" | sed -n 's/^Signer #1 certificate SHA-256 digest: //p')"
           test "${actual,,}" = "${EXPECTED_CERT_SHA256,,}"
+      - name: Read verified APK version
+        id: apk_version
+        if: inputs.publish
+        run: |
+          set -euo pipefail
+          tools="$(find "$ANDROID_HOME/build-tools" -name aapt -type f | sort -V | tail -1 | xargs dirname)"
+          version="$("$tools/aapt" dump badging "$RUNNER_TEMP/Cyberity.apk" | sed -n "s/^package:.*versionName='\([^']*\)'.*/\1/p")"
+          [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          echo "version=$version" >> "$GITHUB_OUTPUT"
       - uses: actions/upload-artifact@v4
         if: inputs.publish
         with:
@@ -93,4 +104,5 @@ jobs:
       - name: Publish APK
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release create "build-${GITHUB_RUN_NUMBER}" Cyberity.apk --repo "$GITHUB_REPOSITORY" --title "Cyberity build ${GITHUB_RUN_NUMBER}" --notes "Verified signed Android build." --latest
+          VERSION: ${{ needs.build.outputs.version }}
+        run: gh release create "$VERSION" Cyberity.apk --repo "$GITHUB_REPOSITORY" --title "Cyberity $VERSION" --notes "Verified signed Android build." --latest
