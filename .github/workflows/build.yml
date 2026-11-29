@@ -47,6 +47,24 @@ jobs:
         with:
           path: ~/.gradle/wrapper/dists
           key: ${{ runner.os }}-cyberity-wrapper-${{ hashFiles('source/gradle/wrapper/gradle-wrapper.properties') }}
+      - name: Cache public Gradle dependency artifacts
+        uses: actions/cache@v4
+        with:
+          path: ~/.gradle/caches/modules-2/files-2.1
+          key: ${{ runner.os }}-cyberity-dependencies-${{ hashFiles('source/**/*.gradle*', 'source/gradle/libs.versions.toml', 'source/gradle/verification-metadata.xml') }}
+          restore-keys: |
+            ${{ runner.os }}-cyberity-dependencies-
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Test grading and certificate Worker
+        working-directory: source/grading-worker
+        run: |
+          if ! npm test -- --test-reporter=dot > "$RUNNER_TEMP/worker-test.log" 2>&1; then
+            echo "Worker regression suite failed."
+            exit 1
+          fi
+          echo "Worker regression suite passed."
       - name: Build and test privately within runner
         working-directory: source
         env:
