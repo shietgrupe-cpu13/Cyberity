@@ -1,0 +1,91 @@
+name: Build Cyberity APK
+on:
+  workflow_dispatch:
+    inputs:
+      source_ref:
+        description: Private source branch or commit
+        default: general-release
+        required: true
+      publish:
+        description: Publish verified APK as a GitHub release
+        type: boolean
+        default: false
+permissions:
+  contents: read
+concurrency:
+  group: cyberity-build
+  cancel-in-progress: false
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - name: Check source access configuration
+        env:
+          SOURCE_TOKEN: ${{ secrets.CYBERITY_SOURCE_TOKEN }}
+        run: test -n "$SOURCE_TOKEN" || { echo "Configure CYBERITY_SOURCE_TOKEN first"; exit 1; }
+      - uses: actions/checkout@v4
+        with:
+          repository: shietgrupe-cpu13/Cyberity-Source
+          ref: ${{ inputs.source_ref }}
+          token: ${{ secrets.CYBERITY_SOURCE_TOKEN }}
+          persist-credentials: false
+          path: source
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '25'
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          cache-disabled: true
+          dependency-graph: disabled
+          build-scan-publish: false
+      - name: Build and test privately within runner
+        working-directory: source
+        env:
+          ORG_GRADLE_PROJECT_CYBERITY_GRADING_URL: ${{ vars.CYBERITY_GRADING_URL }}
+        run: |
+          if ! bash ./gradlew --no-daemon testDebugUnitTest assembleRelease > "$RUNNER_TEMP/build.log" 2>&1; then
+            echo "Build or tests failed. Inspect the equivalent private CI run for diagnostics."
+            exit 1
+          fi
+      - name: Sign and verify APK
+        if: inputs.publish
+        env:
+          KEYSTORE_B64: ${{ secrets.CYBERITY_KEYSTORE_B64 }}
+          STORE_PASSWORD: ${{ secrets.CYBERITY_STORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.CYBERITY_KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.CYBERITY_KEY_PASSWORD }}
+          EXPECTED_CERT_SHA256: ${{ vars.CYBERITY_SIGNER_SHA256 }}
+        run: |
+          set -euo pipefail
+          test -n "$KEYSTORE_B64" && test -n "$EXPECTED_CERT_SHA256"
+          umask 077
+          printf '%s' "$KEYSTORE_B64" | base64 -d > "$RUNNER_TEMP/cyberity.jks"
+          trap 'rm -f "$RUNNER_TEMP/cyberity.jks"' EXIT
+          tools="$(find "$ANDROID_HOME/build-tools" -name apksigner -type f | sort -V | tail -1 | xargs dirname)"
+          apk=source/app/build/outputs/apk/release/app-release-unsigned.apk
+          "$tools/zipalign" -p -f 4 "$apk" "$RUNNER_TEMP/aligned.apk"
+          "$tools/apksigner" sign --ks "$RUNNER_TEMP/cyberity.jks" --ks-key-alias "$KEY_ALIAS" --ks-pass env:STORE_PASSWORD --key-pass env:KEY_PASSWORD --out "$RUNNER_TEMP/Cyberity.apk" "$RUNNER_TEMP/aligned.apk"
+          actual="$("$tools/apksigner" verify --print-certs "$RUNNER_TEMP/Cyberity.apk" | sed -n 's/^Signer #1 certificate SHA-256 digest: //p')"
+          test "${actual,,}" = "${EXPECTED_CERT_SHA256,,}"
+      - uses: actions/upload-artifact@v4
+        if: inputs.publish
+        with:
+          name: signed-apk
+          path: ${{ runner.temp }}/Cyberity.apk
+          retention-days: 1
+  release:
+    if: inputs.publish
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: signed-apk
+      - name: Publish APK
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release create "build-${GITHUB_RUN_NUMBER}" Cyberity.apk --repo "$GITHUB_REPOSITORY" --title "Cyberity build ${GITHUB_RUN_NUMBER}" --notes "Verified signed Android build." --latest
