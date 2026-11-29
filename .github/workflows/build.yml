@@ -40,12 +40,17 @@ jobs:
           cache-disabled: true
           dependency-graph: disabled
           build-scan-publish: false
+      - name: Cache public Gradle wrapper distribution
+        uses: actions/cache@v4
+        with:
+          path: ~/.gradle/wrapper/dists
+          key: ${{ runner.os }}-cyberity-wrapper-${{ hashFiles('source/gradle/wrapper/gradle-wrapper.properties') }}
       - name: Build and test privately within runner
         working-directory: source
         env:
           ORG_GRADLE_PROJECT_CYBERITY_GRADING_URL: ${{ vars.CYBERITY_GRADING_URL }}
         run: |
-          if ! bash ./gradlew --no-daemon testDebugUnitTest assembleRelease > "$RUNNER_TEMP/build.log" 2>&1; then
+          if ! bash ./gradlew --no-daemon --parallel --no-build-cache testDebugUnitTest assembleRelease > "$RUNNER_TEMP/build.log" 2>&1; then
             echo "Build or tests failed. Inspect the equivalent private CI run for diagnostics."
             exit 1
           fi
